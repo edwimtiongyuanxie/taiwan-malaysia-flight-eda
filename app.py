@@ -14,6 +14,7 @@ import streamlit as st
 BASE = Path(__file__).resolve().parent
 MAIN_CSV = BASE / "data" / "taiwan_malaysia_2019_2025_by_destination_airline.csv"
 AIRPORT_CSV = BASE / "data" / "taiwan_malaysia_2019_2025_by_taiwan_airport.csv"
+MONTHLY_CSV = BASE / "data" / "taiwan_malaysia_monthly.csv"
 
 DEST_ORDER = ["吉隆坡", "檳城", "亞庇"]
 DIRECTIONS = {
@@ -77,6 +78,78 @@ def agg_year(df: pd.DataFrame, prefix: str) -> pd.DataFrame:
     return g
 
 
+@st.cache_data
+def load_monthly():
+    m = pd.read_csv(MONTHLY_CSV, encoding="utf-8-sig")
+    m["date"] = pd.to_datetime(m["year_month"] + "-01")
+    return m.sort_values(["destination", "date"])
+
+
+def _fc_features(t_idx, month, lag1, lag12):
+    return [t_idx,
+            np.sin(2 * np.pi * month / 12), np.cos(2 * np.pi * month / 12),
+            np.sin(4 * np.pi * month / 12), np.cos(4 * np.pi * month / 12),
+            lag1, lag12]
+
+
+@st.cache_data
+def monthly_forecast():
+    """2025 回測（expanding window 一步預測）＋ 2026Q1 遞迴預測。
+    模型：seasonal naive / 線性迴歸 / 隨機森林，訓練資料 2023–2025。"""
+    from sklearn.ensemble import RandomForestRegressor
+    from sklearn.linear_model import LinearRegression
+
+    m = load_monthly()
+    rows, bt_rows = [], []
+    for dest in DEST_ORDER:
+        s = m[(m.destination == dest) & (m.year >= 2023)].reset_index(drop=True)
+        y = s["out_pax"].values.astype(float)
+        months = s["month"].values
+        X, Y, meta = [], [], []
+        for i in range(12, len(s)):
+            X.append(_fc_features(i, months[i], y[i - 1], y[i - 12]))
+            Y.append(y[i]); meta.append(i)
+        X, Y = np.array(X), np.array(Y)
+
+        def make(model):
+            return (LinearRegression() if model == "linear" else
+                    RandomForestRegressor(n_estimators=500, max_depth=6,
+                                          min_samples_leaf=2, random_state=42))
+
+        preds = {"seasonal_naive": [], "linear": [], "random_forest": []}
+        for ti in range(24, 36):
+            tr = [j for j, i in enumerate(meta) if i < ti]
+            x_t = np.array([_fc_features(ti, months[ti], y[ti - 1], y[ti - 12])])
+            preds["seasonal_naive"].append(y[ti - 12])
+            for model in ("linear", "random_forest"):
+                preds[model].append(float(make(model).fit(X[tr], Y[tr]).predict(x_t)[0]))
+        actual = y[24:36]
+        mape = {k: float(np.mean(np.abs((actual - np.array(v)) / actual)) * 100)
+                for k, v in preds.items()}
+        best = min(mape, key=mape.get)
+        for k, v in preds.items():
+            bt_rows.append({"航點": dest, "模型": k, "2025回測MAPE(%)": round(mape[k], 2),
+                            "MAE(人)": round(float(np.mean(np.abs(actual - np.array(v)))))})
+
+        hist = list(y)
+        mdl = make(best).fit(X, Y) if best != "seasonal_naive" else None
+        q4 = s[(s.year == 2025) & (s.month >= 10)]
+        seats_day = q4["out_seats"].sum() / 92
+        for k, mth in enumerate([1, 2, 3]):
+            ti = 36 + k
+            p = hist[ti - 12] if best == "seasonal_naive" else float(
+                mdl.predict(np.array([_fc_features(ti, mth, hist[ti - 1], hist[ti - 12])]))[0])
+            hist.append(p)
+            seats = seats_day * [31, 28, 31][k]
+            rows.append({"航點": dest, "月份": f"2026-{mth:02d}", "最佳模型": best,
+                         "預測出境旅客": round(p),
+                         "區間下限": round(p * (1 - mape[best] / 100)),
+                         "區間上限": round(p * (1 + mape[best] / 100)),
+                         "假設座位(2025Q4日均)": round(seats),
+                         "隱含載客率(%)": round(p / seats * 100, 1)})
+    return pd.DataFrame(rows), pd.DataFrame(bt_rows)
+
+
 def fmt(n, digits=0):
     if pd.isna(n):
         return "—"
@@ -128,8 +201,9 @@ latest = yearly.iloc[-1]
 peak = yearly.loc[yearly["pax"].idxmax()]
 trough = yearly.loc[yearly["pax"].idxmin()]
 
-tab_overview, tab_eda, tab_trend, tab_airline, tab_airport, tab_data = st.tabs(
-    ["📊 總覽", "🔍 EDA 資料品質", "📈 趨勢與結構", "🛫 航空公司", "🇹🇼 台灣出發機場", "🗂️ 資料表與下載"])
+tab_overview, tab_eda, tab_trend, tab_airline, tab_airport, tab_forecast, tab_data = st.tabs(
+    ["📊 總覽", "🔍 EDA 資料品質", "📈 趨勢與結構", "🛫 航空公司", "🇹🇼 台灣出發機場",
+     "🔮 月別預測", "🗂️ 資料表與下載"])
 
 # ---------------------------------------------------------------- 總覽
 with tab_overview:
@@ -351,6 +425,45 @@ with tab_airport:
                                     "out_pax": "{:,.0f}", "out_lf": "{:.1f}", "in_pax": "{:,.0f}"}),
                      width="stretch", hide_index=True)
         st.caption("檳城全由桃園出發；高雄有吉隆坡與亞庇航線。")
+
+# ---------------------------------------------------------------- 月別預測
+with tab_forecast:
+    monthly = load_monthly()
+    st.subheader("月別出境旅客趨勢（2019、2023–2025）")
+    fig = px.line(monthly, x="date", y="out_pax", color="destination", markers=True,
+                  category_orders={"destination": DEST_ORDER},
+                  labels={"date": "月份", "out_pax": "出境旅客", "destination": "航點"})
+    st.plotly_chart(fig, width="stretch")
+    st.caption("月別資料：民航局表36（2019 全年＋2023–2025 共 48 個月）；"
+               "各年月份加總與年度表53完全一致（差異 0）。2020–2022 疫情期間刻意不納入訓練。")
+
+    st.subheader("季節指數（全年平均 = 100）")
+    season_rows = []
+    for dest in DEST_ORDER:
+        for label, years in [("2019", [2019]), ("2023–2025", [2023, 2024, 2025])]:
+            sub = monthly[(monthly.destination == dest) & monthly.year.isin(years)]
+            idx = sub.groupby("month")["out_pax"].mean() / sub["out_pax"].mean() * 100
+            for mth, v in idx.items():
+                season_rows.append({"航點": dest, "期間": label, "月份": int(mth),
+                                    "季節指數": round(float(v), 1)})
+    season_df = pd.DataFrame(season_rows)
+    fig = px.line(season_df, x="月份", y="季節指數", color="航點", line_dash="期間",
+                  markers=True, category_orders={"航點": DEST_ORDER})
+    fig.add_hline(y=100, line_dash="dot")
+    fig.update_xaxes(dtick=1)
+    st.plotly_chart(fig, width="stretch")
+
+    st.subheader("2026 年 1–3 月預測（出境旅客）")
+    fc_df, bt_df = monthly_forecast()
+    st.dataframe(fc_df.style.format({"預測出境旅客": "{:,.0f}", "區間下限": "{:,.0f}",
+                                     "區間上限": "{:,.0f}", "假設座位(2025Q4日均)": "{:,.0f}",
+                                     "隱含載客率(%)": "{:.1f}"}),
+                 width="stretch", hide_index=True)
+    st.caption("區間 = 預測值 ± 該航點最佳模型的 2025 回測 MAPE。"
+               "隱含載客率以 2025Q4 每日座位推估運能；若超過 100%，代表需求預測高於近期運能，"
+               "實際旅客將受座位上限約束（或航空公司需加班）。")
+    st.subheader("2025 年回測（expanding window 一步預測）")
+    st.dataframe(bt_df, width="stretch", hide_index=True)
 
 # ---------------------------------------------------------------- 資料表與下載
 with tab_data:
