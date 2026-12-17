@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小飛機、高頻率：疫情後台灣—馬來西亞航線的復甦形狀</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body{font-family:"Noto Sans TC",system-ui,sans-serif;margin:0;background:#0b1e3a;color:#eaf2ff}
+  header{padding:48px 24px 24px;text-align:center;background:linear-gradient(135deg,#0b1e3a,#155e9c)}
+  h1{margin:0 0 8px;font-size:clamp(24px,4vw,40px)}
+  .sub{opacity:.85}
+  main{max-width:1080px;margin:0 auto;padding:24px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin:24px 0}
+  .card{background:#12294d;border-radius:16px;padding:20px}
+  .card .num{font-size:32px;font-weight:700;color:#6fc3ff}
+  .panel{background:#12294d;border-radius:16px;padding:24px;margin:24px 0}
+  canvas{max-height:420px}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:8px;border-bottom:1px solid #24406b;text-align:right}
+  th:first-child,td:first-child{text-align:left}
+  a{color:#6fc3ff}
+  footer{opacity:.7;text-align:center;padding:32px;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>✈️ 小飛機、高頻率</h1>
+  <p class="sub">疫情後台灣—馬來西亞航線的復甦形狀（2019–2025 EDA）</p>
+  <p class="sub">吉隆坡・檳城・亞庇｜資料來源：交通部民用航空局表53年度統計</p>
+</header>
+<main>
+  <section class="cards">
+    <div class="card"><div class="num">98.6%</div><p>2024 班次恢復率（vs 2019）</p></div>
+    <div class="card"><div class="num">91.1%</div><p>2024 座位恢復率——飛機變小了</p></div>
+    <div class="card"><div class="num">83.3%</div><p>2025 載客率，七年最高（縮班換來的）</p></div>
+    <div class="card"><div class="num">92.1%</div><p>2025 檳城載客率，三航點最高</p></div>
+  </section>
+
+  <section class="panel">
+    <h2>逐年出境旅客與載客率</h2>
+    <canvas id="trend"></canvas>
+  </section>
+
+  <section class="panel">
+    <h2>復甦指數（2019 = 100）</h2>
+    <canvas id="recovery"></canvas>
+    <p>班次先回來、座位跟不上——每班座位從 2019 年 260 個降到 2024 年 241 個，
+       航空公司用「小飛機、高頻率」取代疫情前的大飛機。</p>
+  </section>
+
+  <section class="panel">
+    <h2>2025 三航點比較（出境）</h2>
+    <table>
+      <tr><th>航點</th><th>班次</th><th>旅客</th><th>占比</th><th>載客率</th><th>決策</th></tr>
+      <tr><td>吉隆坡</td><td>2,298</td><td>530,961</td><td>81.3%</td><td>83.8%</td><td>彈性最大、適合轉機</td></tr>
+      <tr><td>檳城</td><td>402</td><td>67,022</td><td>10.3%</td><td>92.1%</td><td>票要早買</td></tr>
+      <tr><td>亞庇</td><td>419</td><td>54,901</td><td>8.4%</td><td>70.5%</td><td>便宜好買、供給脆弱</td></tr>
+    </table>
+  </section>
+
+  <section class="panel">
+    <h2>資料與程式</h2>
+    <ul>
+      <li><a href="data/taiwan_malaysia_2019_2025_by_destination_airline.csv">航點×航空公司 CSV</a></li>
+      <li><a href="data/taiwan_malaysia_2019_2025_by_taiwan_airport.csv">台灣出發機場 CSV</a></li>
+      <li><a href="report/專題報告.md">專題報告</a>・<a href="report/旅遊決策指南.md">旅遊決策指南</a></li>
+      <li>Streamlit 互動版：<code>pip install -r requirements.txt && streamlit run app.py</code></li>
+    </ul>
+    <p>EDA 驗證：86 列資料缺失 0、重複 0，航空公司明細加總與航點合計差異 0 人；
+       2021 年亞庇整年無航線紀錄，屬結構性缺失（停飛），不補 0。</p>
+  </section>
+</main>
+<footer>111210550 張源熙｜國立金門大學資訊工程學系</footer>
+<script>
+const years=[2019,2020,2021,2022,2023,2024,2025];
+const pax=[787692,131434,5203,79203,648500,722296,652884];
+const lf=[79.4,51.3,6.8,31.2,71.6,80.0,83.3];
+new Chart(document.getElementById('trend'),{data:{labels:years,datasets:[
+ {type:'bar',label:'出境旅客',data:pax,backgroundColor:'#4a90c4',yAxisID:'y'},
+ {type:'line',label:'載客率 %',data:lf,borderColor:'#ff7b72',backgroundColor:'#ff7b72',yAxisID:'y1',tension:.3}]},
+ options:{scales:{y:{ticks:{color:'#cfe3ff'}},y1:{position:'right',min:0,max:100,ticks:{color:'#ffb3ab'}},
+ x:{ticks:{color:'#cfe3ff'}}},plugins:{legend:{labels:{color:'#eaf2ff'}}}}});
+const flights=[3807,992,317,912,3658,3753,3119],seats=[991492,256183,76718,254086,905357,903045,784165];
+const idx=a=>a.map(v=>+(v/a[0]*100).toFixed(1));
+new Chart(document.getElementById('recovery'),{type:'line',data:{labels:years,datasets:[
+ {label:'班次',data:idx(flights),borderColor:'#6fc3ff',tension:.3},
+ {label:'座位',data:idx(seats),borderColor:'#ffd166',tension:.3},
+ {label:'旅客',data:idx(pax),borderColor:'#ff7b72',tension:.3}]},
+ options:{scales:{y:{ticks:{color:'#cfe3ff'}},x:{ticks:{color:'#cfe3ff'}}},
+ plugins:{legend:{labels:{color:'#eaf2ff'}}}}});
+</script>
+</body>
+</html>
