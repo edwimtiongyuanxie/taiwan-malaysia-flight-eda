@@ -19,7 +19,6 @@
 ## 內容
 
 - `index.html`：GitHub Pages 互動儀表板
-- `app.py`：Streamlit EDA 互動分析系統（`streamlit run app.py`）
 - `data/`：整理後 CSV（航點×航空公司、台灣出發機場）
 - `report/`：專題報告、旅遊決策指南
 
